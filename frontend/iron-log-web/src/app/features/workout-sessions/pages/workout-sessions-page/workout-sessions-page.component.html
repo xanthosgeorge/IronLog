@@ -10,7 +10,7 @@
 <dialog #workoutDialog class="workout-dialog" aria-labelledby="workout-dialog-title" (close)="onDialogClose()" (cancel)="onDialogCancel($event)">
   <form class="session-form" (ngSubmit)="save()">
     <div class="section-title">
-      <h2 id="workout-dialog-title">{{ 'New Workout Session' | translate }}</h2>
+      <h2 id="workout-dialog-title">{{ (editingSession ? 'Edit Workout Session' : 'New Workout Session') | translate }}</h2>
     </div>
 
     <fieldset class="session-fields" [disabled]="isSaving">
@@ -41,7 +41,6 @@
         <h2>{{ 'Exercises' | translate }}</h2>
         <p>{{ form.exercises.length }} {{ 'movements in this session' | translate }}</p>
       </div>
-      <button type="button" class="btn btn-primary" (click)="addExercise()" [disabled]="exercises.length === 0">{{ 'Add Exercise' | translate }}</button>
     </div>
 
     @if (exercises.length === 0) {
@@ -65,10 +64,19 @@
         </div>
         <div class="form-grid exercise-fields">
           <label class="form-field">
+            <span>{{ 'Muscle Group' | translate }}</span>
+            <select [name]="'muscleGroup-' + exerciseIndex" [(ngModel)]="workoutExercise.muscleGroupId" (ngModelChange)="onMuscleGroupChange(workoutExercise)">
+              <option value="">{{ 'All muscle groups' | translate }}</option>
+              @for (group of muscleGroupOptions; track group.id) {
+                <option [value]="group.id">{{ group.name }}</option>
+              }
+            </select>
+          </label>
+          <label class="form-field">
             <span>{{ 'Exercise' | translate }}</span>
             <select [name]="'exerciseId-' + exerciseIndex" [(ngModel)]="workoutExercise.exerciseId" required>
               <option value="" disabled>{{ 'Select exercise' | translate }}</option>
-              @for (exercise of exercises; track exercise) {
+              @for (exercise of exercisesFor(workoutExercise); track exercise.id) {
                 <option [value]="exercise.id">
                   {{ exercise.name }} · {{ exercise.muscleGroupName }}
                 </option>
@@ -124,6 +132,7 @@
     <div class="form-actions">
       <button type="button" class="btn btn-ghost" (click)="closeDialog()" [disabled]="isSaving">{{ 'Cancel' | translate }}</button>
       <button type="button" class="btn btn-ghost" (click)="resetForm()" [disabled]="isSaving">{{ 'Reset' | translate }}</button>
+      <button type="button" class="btn btn-primary" (click)="addExercise()" [disabled]="isSaving || exercises.length === 0">{{ 'Add Exercise' | translate }}</button>
       <button type="submit" class="btn btn-primary" [disabled]="isSaving || exercises.length === 0">
         {{ (isSaving ? 'Saving...' : 'Save') | translate }}
       </button>
@@ -163,6 +172,7 @@
               <td [attr.data-label]="'Duration' | translate">{{ session.durationMinutes || 0 }} {{ 'min' | translate }}</td>
               <td [attr.data-label]="'Volume' | translate">{{ session.totalVolume || 0 | number:'1.0-0' }} kg</td>
               <td><div class="table-actions">
+                <button type="button" class="btn btn-ghost" (click)="edit(session)" [disabled]="isOpeningEdit">{{ 'Edit' | translate }}</button>
                 <button type="button" class="btn btn-ghost" (click)="viewDetails(session)">{{ 'View' | translate }}</button>
                 <button type="button" class="btn btn-danger" (click)="delete(session)">{{ 'Delete' | translate }}</button>
               </div></td>

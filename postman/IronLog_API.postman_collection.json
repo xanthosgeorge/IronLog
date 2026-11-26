@@ -467,6 +467,22 @@
           ]
         },
         {
+          "name": "Update Workout Session",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/WorkoutSessions/{{workoutSessionId}}",
+            "description": "Replaces the authenticated user's workout contents in one transaction, keeping the session ID and creation timestamp. Supply every exercise and set to retain; omitted rows are removed. TotalVolume is recalculated. Returns 204, 400 for invalid data or foreign exercises, 401 without authentication, and 404 for missing or other users' sessions.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Updated Upper A\",\n  \"sessionDate\": \"2026-11-26T00:00:00Z\",\n  \"bodyWeight\": 93,\n  \"durationMinutes\": 60,\n  \"notes\": \"Updated session\",\n  \"exercises\": [{\n    \"exerciseId\": \"{{exerciseId}}\",\n    \"orderIndex\": 1,\n    \"sets\": [{ \"setNumber\": 1, \"weight\": 65, \"reps\": 10, \"rpe\": 8, \"isWarmup\": false }]\n  }]\n}"
+            }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Status is 204', function () { pm.response.to.have.status(204); });"
+          ] } }]
+        },
+        {
           "name": "Delete Workout Session",
           "request": {
             "method": "DELETE",

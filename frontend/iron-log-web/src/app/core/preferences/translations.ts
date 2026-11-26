@@ -1,4 +1,7 @@
 export const greek: Record<string, string> = {
+  'Edit Workout Session': 'Επεξεργασία προπόνησης',
+  'Workout session updated.': 'Η προπόνηση ενημερώθηκε.',
+  'Could not update workout session. Please try again.': 'Δεν ήταν δυνατή η ενημέρωση της προπόνησης. Δοκίμασε ξανά.',
   'Filter exercises': 'Φίλτρα ασκήσεων',
   'Search by name': 'Αναζήτηση με όνομα',
   'All equipment': 'Όλος ο εξοπλισμός',

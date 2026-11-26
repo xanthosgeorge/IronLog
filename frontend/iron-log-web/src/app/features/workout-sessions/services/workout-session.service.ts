@@ -29,4 +29,8 @@ export class WorkoutSessionService {
   delete(id: string): Observable<void> {
     return this.http.delete<void>(`${this.url}/${id}`);
   }
+
+  update(id: string, payload: CreateWorkoutSessionRequest): Observable<void> {
+    return this.http.put<void>(`${this.url}/${id}`, payload);
+  }
 }

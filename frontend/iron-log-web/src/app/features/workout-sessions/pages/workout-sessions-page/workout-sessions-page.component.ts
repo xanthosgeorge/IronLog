@@ -2,6 +2,7 @@ import { PreferencesService } from '../../../../core/preferences/preferences.ser
 import { TranslatePipe, LocalDatePipe, LocalNumberPipe } from '../../../../core/preferences/translate.pipe';
 import { Component, ElementRef, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Observable } from 'rxjs';
 import { Exercise } from '../../../exercises/models/exercise.model';
 import { ExerciseService } from '../../../exercises/services/exercise.service';
 import {
@@ -22,6 +23,7 @@ interface WorkoutSetForm {
 }
 
 interface WorkoutExerciseForm {
+  muscleGroupId: string;
   exerciseId: string;
   notes: string;
   sets: WorkoutSetForm[];
@@ -57,6 +59,9 @@ export class WorkoutSessionsPageComponent implements OnInit {
   isSaving = false;
   errorMessage = '';
   successMessage = '';
+  editingSession: WorkoutSession | null = null;
+  isOpeningEdit = false;
+  private catalogExercises: Exercise[] = [];
 
   constructor(
     private readonly workoutSessionService: WorkoutSessionService,
@@ -75,6 +80,7 @@ export class WorkoutSessionsPageComponent implements OnInit {
 
     this.exerciseService.getAll().subscribe({
       next: (items) => {
+        this.catalogExercises = items;
         this.exercises = items.filter((exercise) => exercise.isActive);
         this.ensureDefaultExerciseSelected();
       },
@@ -144,16 +150,41 @@ export class WorkoutSessionsPageComponent implements OnInit {
     const payload = this.toPayload();
     this.isSaving = true;
 
-    this.workoutSessionService.create(payload).subscribe({
+    const request: Observable<unknown> = this.editingSession
+      ? this.workoutSessionService.update(this.editingSession.id, payload)
+      : this.workoutSessionService.create(payload);
+    const editing = !!this.editingSession;
+    request.subscribe({
       next: () => {
-        this.successMessage = 'Workout session created.';
+        this.successMessage = editing ? 'Workout session updated.' : 'Workout session created.';
         this.isSaving = false;
         this.closeDialog();
         this.loadPageData();
       },
       error: () => {
-        this.errorMessage = 'Could not create workout session. Check the athlete profile and exercises.';
+        this.errorMessage = editing ? 'Could not update workout session. Please try again.' : 'Could not create workout session. Check the athlete profile and exercises.';
         this.isSaving = false;
+      }
+    });
+  }
+
+  edit(session: WorkoutSession): void {
+    if (this.isOpeningEdit || this.isSaving) return;
+    this.isOpeningEdit = true;
+    this.errorMessage = '';
+    this.successMessage = '';
+    this.workoutSessionService.getById(session.id).subscribe({
+      next: details => {
+        this.isOpeningEdit = false;
+        this.editingSession = details;
+        const selected = new Set(details.exercises.map(x => x.exerciseId));
+        this.exercises = this.catalogExercises.filter(x => x.isActive || selected.has(x.id));
+        this.resetForm();
+        this.dialog.nativeElement.showModal();
+      },
+      error: () => {
+        this.isOpeningEdit = false;
+        this.errorMessage = 'Could not load workout session details.';
       }
     });
   }
@@ -191,6 +222,7 @@ export class WorkoutSessionsPageComponent implements OnInit {
   }
 
   addExercise(): void {
+    if (this.isSaving || this.exercises.length === 0) return;
     this.form.exercises.push(this.createExerciseForm());
     this.reorderExercises();
   }
@@ -212,11 +244,29 @@ export class WorkoutSessionsPageComponent implements OnInit {
   }
 
   resetForm(): void {
+    if (this.editingSession) {
+      const session = this.editingSession;
+      this.form = {
+        title: session.title, sessionDate: this.dateForInput(session.sessionDate),
+        durationMinutes: session.durationMinutes ?? null, notes: session.notes ?? '',
+        exercises: [...session.exercises].sort((a, b) => a.orderIndex - b.orderIndex).map(exercise => ({
+          muscleGroupId: this.exercises.find(x => x.id === exercise.exerciseId)?.muscleGroupId ?? '',
+          exerciseId: exercise.exerciseId, notes: exercise.notes ?? '',
+          sets: [...exercise.sets].sort((a, b) => a.setNumber - b.setNumber).map((set, index) => ({
+            setNumber: index + 1, weight: set.weight ?? null, reps: set.reps,
+            resistanceNote: set.resistanceNote ?? '', rpe: set.rpe ?? null, isWarmup: set.isWarmup
+          }))
+        }))
+      };
+      return;
+    }
     this.form = this.createEmptyForm();
     this.ensureDefaultExerciseSelected();
   }
 
   openCreateDialog(): void {
+    this.editingSession = null;
+    this.exercises = this.catalogExercises.filter(x => x.isActive);
     this.resetForm();
     this.errorMessage = '';
     this.successMessage = '';
@@ -228,6 +278,7 @@ export class WorkoutSessionsPageComponent implements OnInit {
   }
 
   onDialogClose(): void {
+    this.editingSession = null;
     this.resetForm();
     this.errorMessage = '';
   }
@@ -240,10 +291,32 @@ export class WorkoutSessionsPageComponent implements OnInit {
     return this.exercises.find((exercise) => exercise.id === exerciseId)?.name ?? this.preferences.translate('Select exercise');
   }
 
+  get muscleGroupOptions(): { id: string; name: string }[] {
+    const groups = new Map<string, string>();
+    for (const exercise of this.exercises) {
+      groups.set(exercise.muscleGroupId, exercise.muscleGroupName);
+    }
+    return [...groups].map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, this.preferences.locale()));
+  }
+
+  exercisesFor(workoutExercise: WorkoutExerciseForm): Exercise[] {
+    return this.exercises.filter(exercise => (exercise.isActive || exercise.id === workoutExercise.exerciseId) &&
+      (!workoutExercise.muscleGroupId || exercise.muscleGroupId === workoutExercise.muscleGroupId));
+  }
+
+  onMuscleGroupChange(workoutExercise: WorkoutExerciseForm): void {
+    if (!this.exercisesFor(workoutExercise).some(exercise => exercise.id === workoutExercise.exerciseId)) {
+      workoutExercise.exerciseId = '';
+    }
+  }
+
   private toPayload(): CreateWorkoutSessionRequest {
     return {
       title: this.form.title.trim(),
-      sessionDate: new Date(this.form.sessionDate).toISOString(),
+      sessionDate: this.editingSession && this.form.sessionDate === this.dateForInput(this.editingSession.sessionDate)
+        ? this.editingSession.sessionDate : new Date(this.form.sessionDate).toISOString(),
+      bodyWeight: this.editingSession?.bodyWeight,
       durationMinutes: this.form.durationMinutes ?? undefined,
       notes: this.form.notes.trim() || undefined,
       exercises: this.form.exercises.map<CreateWorkoutExerciseRequest>((exercise, index) => ({
@@ -274,7 +347,8 @@ export class WorkoutSessionsPageComponent implements OnInit {
 
   private createExerciseForm(): WorkoutExerciseForm {
     return {
-      exerciseId: this.exercises[0]?.id ?? '',
+      muscleGroupId: '',
+      exerciseId: this.exercises.find(x => x.isActive)?.id ?? '',
       notes: '',
       sets: [this.createSetForm(1)]
     };
@@ -298,7 +372,7 @@ export class WorkoutSessionsPageComponent implements OnInit {
 
     for (const exercise of this.form.exercises) {
       if (!exercise.exerciseId) {
-        exercise.exerciseId = this.exercises[0].id;
+        exercise.exerciseId = this.exercisesFor(exercise)[0]?.id ?? '';
       }
     }
   }
@@ -311,6 +385,11 @@ export class WorkoutSessionsPageComponent implements OnInit {
   }
 
   private todayForDateInput(): string {
-    return new Date().toISOString().slice(0, 10);
+    return this.dateForInput(new Date().toISOString());
+  }
+
+  private dateForInput(value: string): string {
+    const date = new Date(value);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 }

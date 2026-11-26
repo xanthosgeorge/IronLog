@@ -168,6 +168,70 @@ public class WorkoutSessionsController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = session.Id }, new { session.Id });
     }
 
+    [HttpPut("{id:guid}")]
+    public async Task<IActionResult> Update(Guid id, CreateWorkoutSessionRequest request)
+    {
+        if (!TryGetUserId(out var userId)) return Unauthorized();
+        var session = await _context.WorkoutSessions.Include(x => x.WorkoutExercises)
+            .ThenInclude(x => x.WorkoutSets).FirstOrDefaultAsync(x => x.Id == id && x.UserId == userId);
+        if (session is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > 200 ||
+            request.SessionDate == default || request.SessionDate.Kind != DateTimeKind.Utc ||
+            request.DurationMinutes < 0 || request.Notes?.Length > 2000 ||
+            request.Exercises is null || request.Exercises.Count == 0 ||
+            request.Exercises.Any(x => x is null || x.OrderIndex <= 0 || x.Sets is null || x.Sets.Count == 0 ||
+                x.Notes?.Length > 2000 || x.Sets.Any(s => s is null || s.SetNumber <= 0 || s.Reps <= 0 ||
+                    s.Weight < 0 || s.Rpe < 1 || s.Rpe > 10 || s.ResistanceNote?.Length > 1000) ||
+                x.Sets.Select(s => s.SetNumber).Distinct().Count() != x.Sets.Count) ||
+            request.Exercises.Select(x => x.OrderIndex).Distinct().Count() != request.Exercises.Count)
+            return BadRequest("Provide valid workout details, exercises and sets.");
+
+        var exerciseIds = request.Exercises.Select(x => x.ExerciseId).Distinct().ToList();
+        if (await _context.Exercises.CountAsync(x => x.UserId == userId && exerciseIds.Contains(x.Id)) != exerciseIds.Count)
+            return BadRequest("One or more exercises do not belong to your exercise library.");
+
+        session.Title = request.Title.Trim();
+        session.SessionDate = request.SessionDate;
+        session.BodyWeight = request.BodyWeight;
+        session.DurationMinutes = request.DurationMinutes;
+        session.Notes = request.Notes?.Trim();
+        session.TotalLoad = CalculateTotalLoad(request);
+        var orders = request.Exercises.Select(x => x.OrderIndex).ToHashSet();
+        _context.WorkoutExercises.RemoveRange(session.WorkoutExercises.Where(x => !orders.Contains(x.OrderIndex)));
+        foreach (var exercise in request.Exercises)
+        {
+            var row = session.WorkoutExercises.FirstOrDefault(x => x.OrderIndex == exercise.OrderIndex);
+            if (row is null)
+            {
+                row = new WorkoutExercise { OrderIndex = exercise.OrderIndex };
+                session.WorkoutExercises.Add(row);
+                _context.WorkoutExercises.Add(row);
+            }
+            row.ExerciseId = exercise.ExerciseId;
+            row.Notes = exercise.Notes?.Trim();
+            var numbers = exercise.Sets.Select(x => x.SetNumber).ToHashSet();
+            _context.WorkoutSets.RemoveRange(row.WorkoutSets.Where(x => !numbers.Contains(x.SetNumber)));
+            foreach (var set in exercise.Sets)
+            {
+                var stored = row.WorkoutSets.FirstOrDefault(x => x.SetNumber == set.SetNumber);
+                if (stored is null)
+                {
+                    stored = new WorkoutSet { SetNumber = set.SetNumber };
+                    row.WorkoutSets.Add(stored);
+                    _context.WorkoutSets.Add(stored);
+                }
+                stored.Weight = set.Weight;
+                stored.Reps = set.Reps;
+                stored.ResistanceNote = set.ResistanceNote?.Trim();
+                stored.Rpe = set.Rpe;
+                stored.IsWarmup = set.IsWarmup;
+            }
+        }
+        // One SaveChanges transaction keeps session, exercises, sets and volume consistent.
+        await _context.SaveChangesAsync();
+        return NoContent();
+    }
+
     private static decimal CalculateTotalLoad(CreateWorkoutSessionRequest request)
     {
         return request.Exercises

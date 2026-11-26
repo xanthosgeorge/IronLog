@@ -17,16 +17,20 @@ describe('WorkoutSessionsPageComponent', () => {
   };
 
   beforeEach(async () => {
-    service = jasmine.createSpyObj('WorkoutSessionService', ['getRecent', 'getById', 'create']);
+    service = jasmine.createSpyObj('WorkoutSessionService', ['getRecent', 'getById', 'create', 'update']);
     response = new Subject();
     service.getRecent.and.returnValue(of({ items: [session], total: 1, hasMore: false }));
     service.getById.and.returnValue(of(session));
     service.create.and.returnValue(response);
+    service.update.and.returnValue(of(undefined));
     await TestBed.configureTestingModule({
       imports: [WorkoutSessionsPageComponent],
       providers: [
         { provide: WorkoutSessionService, useValue: service },
-        { provide: ExerciseService, useValue: { getAll: () => of([{ id: 'bench', name: 'Bench Press', muscleGroupName: 'Chest', isActive: true }]) } }
+        { provide: ExerciseService, useValue: { getAll: () => of([
+          { id: 'bench', name: 'Bench Press', muscleGroupId: 'chest', muscleGroupName: 'Chest', isActive: true },
+          { id: 'hip', name: 'Hip Thrust', muscleGroupId: 'glutes', muscleGroupName: 'Glutes', isActive: true }
+        ]) } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(WorkoutSessionsPageComponent);
@@ -34,6 +38,73 @@ describe('WorkoutSessionsPageComponent', () => {
     fixture.detectChanges();
   });
   afterEach(() => fixture.destroy());
+
+  it('prefills an existing workout and sends changes through update while preserving its timestamp', () => {
+    component.edit(session);
+    expect(component.dialog.nativeElement.open).toBeTrue();
+    expect(component.form.title).toBe(session.title);
+    expect(component.form.exercises[0].sets[0].weight).toBe(60);
+    component.form.exercises[0].sets[0].weight = 75;
+    component.form.title = 'Updated workout';
+    component.save();
+    expect(service.create).not.toHaveBeenCalled();
+    expect(service.update).toHaveBeenCalledWith(session.id, jasmine.objectContaining({
+      title: 'Updated workout', sessionDate: session.sessionDate
+    }));
+    expect(service.update.calls.mostRecent().args[1].exercises[0].sets[0].weight).toBe(75);
+    expect(session.exercises[0].sets[0].weight).toBe(60);
+  });
+
+  it('resets edits to the loaded workout and keeps them visible after an update failure', () => {
+    const pending = new Subject<void>();
+    service.update.and.returnValue(pending);
+    component.edit(session);
+    component.form.title = 'Changed';
+    component.resetForm();
+    expect(component.form.title).toBe(session.title);
+    component.form.exercises[0].sets[0].weight = 80;
+    component.save();
+    pending.error(new Error('offline'));
+    expect(component.dialog.nativeElement.open).toBeTrue();
+    expect(component.form.exercises[0].sets[0].weight).toBe(80);
+    expect(component.isSaving).toBeFalse();
+  });
+
+  it('places Add Exercise directly before Save in the footer', () => {
+    const footer = fixture.nativeElement.querySelector('.session-form > .form-actions') as HTMLElement;
+    const buttons = Array.from(footer.querySelectorAll('button'));
+    expect(buttons[buttons.length - 2].textContent).toContain('Add Exercise');
+    expect(buttons[buttons.length - 1].textContent).toContain('Save');
+    expect(fixture.nativeElement.querySelector('.exercise-title button')).toBeNull();
+  });
+
+  it('filters exercise options per row and clears a selection outside the selected group', () => {
+    component.exercises = [
+      { id: 'bench', name: 'Bench Press', muscleGroupId: 'chest', muscleGroupName: 'Chest', isActive: true },
+      { id: 'hip', name: 'Hip Thrust', muscleGroupId: 'glutes', muscleGroupName: 'Glutes', isActive: true }
+    ];
+    component.openCreateDialog();
+    component.addExercise();
+    const first = component.form.exercises[0];
+    const second = component.form.exercises[1];
+    first.sets[0].reps = 12;
+    first.muscleGroupId = 'glutes';
+    component.onMuscleGroupChange(first);
+    fixture.detectChanges();
+    expect(first.exerciseId).toBe('');
+    expect(first.sets[0].reps).toBe(12);
+    const exerciseSelect = (fixture.nativeElement.querySelector('.exercise-card') as HTMLElement)
+      .querySelectorAll('select')[1];
+    expect(Array.from(exerciseSelect.options).map(option => option.value)).toEqual(['', 'hip']);
+    expect(component.exercisesFor(second).length).toBe(2);
+    first.exerciseId = 'hip';
+    first.muscleGroupId = '';
+    component.onMuscleGroupChange(first);
+    expect(first.exerciseId).toBe('hip');
+    expect(component.exercisesFor(first).length).toBe(2);
+    component.resetForm();
+    expect(component.form.exercises[0].muscleGroupId).toBe('');
+  });
 
   it('shows ten sessions and appends the next page until there are no more', () => {
     const items = Array.from({ length: 10 }, (_, i) => ({ ...session, id: `session-${i}` }));

@@ -18,6 +18,7 @@ export interface WorkoutExercise {
 }
 
 export interface WorkoutSession {
+  bodyWeight?: number;
   id: string;
   title: string;
   sessionDate: string;
@@ -44,6 +45,7 @@ export interface CreateWorkoutExerciseRequest {
 }
 
 export interface CreateWorkoutSessionRequest {
+  bodyWeight?: number;
   title: string;
   sessionDate: string;
   durationMinutes?: number;
